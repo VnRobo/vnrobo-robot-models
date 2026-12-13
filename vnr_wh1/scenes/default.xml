@@ -2,6 +2,7 @@
 <mujoco model="vnr_wh1_scene">
 
   <include file="../vnr_wh1.xml"/>
+  <compiler meshdir="../assets/openarm"/>
 
   <worldbody>
     <!-- A simple box for pick-and-place testing -->

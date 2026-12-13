@@ -1,103 +1,65 @@
-# VnRobo Robot Models
+# VNR-WH1 · MuJoCo simulation
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MuJoCo](https://img.shields.io/badge/MuJoCo-3.x-blue)](https://mujoco.org)
+[Tiếng Việt](#tiếng-việt) · [Model](vnr_wh1/vnr_wh1.xml) · [Shelf scene](vnr_wh1/scenes/default.xml)
 
-MJCF simulation models for VnRobo's open-source robot lineup.
+Try a six-second simulation of a wheeled humanoid with two OpenArm arms. Drive forward and back, bend both elbows, open the fingers and return to rest. The demo reports measured values. The box and shelf are scene objects for exploration. This demo does not pick up the box.
 
-## Robots
+## First run on Linux
 
-### VNR-WH1 — Wheeled Humanoid
-
-> "Practical for factories, agile in the lab"
-
-An 18-DOF wheeled humanoid designed for indoor manipulation tasks.
-
-| Spec | Value |
-|------|-------|
-| Height | ~1.35 m |
-| Total mass | ~57 kg |
-| Controllable DOF | 18 |
-| Base | 3-wheel omnidirectional |
-| Arms | 6-DOF × 2 + 2-finger gripper |
-| Head | 2-DOF (pan / tilt) |
-| Sensors (sim) | IMU, RGB-D camera, joint encoders |
-
-```
-         ┌──────────────────┐
-         │  Head (pan/tilt) │   cam_rgb ● cam_depth ●
-         └────────┬─────────┘
-    ┌─────────────┴─────────────┐
-    │      Chest / Torso        │
-    │ [6-DOF arm]   [6-DOF arm] │   ← amber highlights
-    │ [gripper]       [gripper] │
-    └─────────────┬─────────────┘
-         ┌────────┴────────┐
-         │  Mobile Base    │   ← dark grey platform
-         │   ⊙  ⊙  ⊙     │   3 omnidirectional wheels
-         └─────────────────┘
-```
-
-**Kinematic chain (18 actuated joints):**
-
-| Group | Joints |
-|-------|--------|
-| Wheels | `wheel_f`, `wheel_bl`, `wheel_br` (velocity ctrl) |
-| Head | `head_pan`, `head_tilt` |
-| Left arm | `l_sp`, `l_sr`, `l_sy`, `l_ep`, `l_wp`, `l_wr` |
-| Left gripper | `l_grip` (coupled 2-finger) |
-| Right arm | `r_sp`, `r_sr`, `r_sy`, `r_ep`, `r_wp`, `r_wr` |
-| Right gripper | `r_grip` (coupled 2-finger) |
-
-## Quick Start
+Use Python 3.11 with venv. The headless path works without a screen, account or GPU.
 
 ```bash
-pip install "mujoco>=3.0"
+git clone https://github.com/VnRobo/vnrobo-robot-models
+cd vnrobo-robot-models
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "mujoco==4.1.0"
+python examples/view_model.py --scene --headless
+```
 
-# Validate model
-python examples/test_joints.py
+Watch the **Y** column. In a reference run the base moved about 8 mm along +Y, then returned near zero. The left finger travelled about 39 mm as the elbow bent. Finger travel measures a single sliding joint. It is not the total jaw opening.
 
-# Interactive viewer (requires display)
+## Explore with a display
+
+```bash
+python examples/view_model.py --scene --demo
+python examples/view_model.py --scene
 python examples/view_model.py
-python examples/view_model.py --scene   # with manipulation objects
 ```
 
-## Repository Structure
+The first command plays once and exits. The second leaves the viewer open with the shelf and box. The third opens just the robot. Keep the directory structure intact so the scene can resolve its meshes.
 
+## What the model includes
+
+| Part | MJCF names | Controls |
+| --- | --- | ---: |
+| Base | `wheel_f`, `wheel_bl`, `wheel_br` | 3 wheel velocities |
+| Arms | `l_j1` through `l_j7`, `r_j1` through `r_j7` | 14 joint positions |
+| Grippers | `l_grip`, `r_grip` | 2 positions, each coupling two fingers |
+
+The v1.1 MJCF has **19 actuators** and a simulated mass of about 55.26 kg without the scene objects. The `imu` and `head_cam` sites mark mounting locations. There is no camera stream, IMU measurement or pan/tilt actuator. This repository contains the WH1 simulation and OpenArm meshes. The motion example is for simulation only.
+
+## Tiếng Việt
+
+Chạy khối lệnh ở [phần cài đặt](#first-run-on-linux) với Python 3.11. Dùng `--scene --headless` nếu máy không có màn hình. Để xem chuyển động trong cửa sổ MuJoCo, thay `--headless` bằng `--demo`.
+
+- Giây 2 và 4, so sánh vị trí Y khi đế tiến rồi lùi. Đơn vị là milimét.
+- Giây 5, quan sát góc khuỷu tay trái và hành trình của một ngón kẹp. Giây 6, kiểm tra hai giá trị khi tay hạ xuống và kẹp đóng lại.
+- Hộp và kệ dùng để quan sát cảnh. Bài này chưa thực hiện thao tác gắp. Giữ nguyên cấu trúc thư mục để MuJoCo tìm được các tệp hình học.
+
+## Check the simulation
+
+```bash
+python examples/test_joints.py
+python examples/visual_test.py
 ```
-vnrobo-robot-models/
-├── vnr_wh1/
-│   ├── vnr_wh1.xml          ← main MJCF (primitive geometry v0.1)
-│   ├── scenes/
-│   │   └── default.xml      ← flat floor + pick-place objects
-│   └── assets/meshes/       ← STL meshes (v0.2, coming soon)
-├── examples/
-│   ├── test_joints.py       ← smoke tests
-│   └── view_model.py        ← MuJoCo viewer launcher
-└── vnr_h1/                  ← bipedal humanoid (coming in v0.3)
-```
 
-## Roadmap
+The first command checks scene loading, motion in both directions, elbow tracking and both fingers on each hand. The second checks geometry, placement and contacts at rest. Both run without a graphical display.
 
-| Version | Milestone |
-|---------|-----------|
-| **v0.1** (current) | Primitive geometry, full kinematic tree, CI |
-| v0.2 | STL visual meshes (Fusion 360 export), warehouse scene |
-| v0.3 | Physics-tuned inertia, force/torque sensors, URDF export |
-| v0.4 | RL locomotion + manipulation baselines in `rl-robotics-starter` |
-| v0.5 | VNR-H1 bipedal model |
-| v1.0 | MuJoCo Menagerie submission |
+## Continue learning · Học tiếp
 
-## Related Repos
+- [Try a G1 run in your browser](https://app.vnrobo.com/en/lab-preview) · [Xem bài G1 trên trình duyệt](https://app.vnrobo.com/lab-preview). G1 is a separate bipedal model.
+- [Train a simulated Go2, G1 or H1](https://github.com/VnRobo/rl-robotics-starter).
+- [Try Fleet locally with Python or ROS 2](https://github.com/VnRobo/vnrobo-agent/blob/main/TRIAL.md) · [Thử Fleet trên máy](https://github.com/VnRobo/vnrobo-agent/blob/main/TRIAL.md#python). This repository sends no telemetry.
 
-- [`vnrobo-agent`](https://github.com/VnRobo/vnrobo-agent) — Python SDK to stream robot telemetry
-- [`rl-robotics-starter`](https://github.com/VnRobo/rl-robotics-starter) — RL training baselines
-- [`ros2-fleet-bridge`](https://github.com/VnRobo/ros2-fleet-bridge) — ROS 2 fleet monitoring
-
-## Monitor your robots for free
-
-Deploy on real hardware? Monitor with [VnRobo Fleet Monitor](https://app.vnrobo.com) — free for up to 3 robots.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[License](LICENSE)

@@ -1,102 +1,93 @@
-"""Smoke-test: load model, move every joint through its range, check no NaN.
-
-Usage:
-    python examples/test_joints.py
-"""
-
-import os
+"""Run headless motion and scene checks with python examples/test_joints.py."""
+from pathlib import Path
+import subprocess
 import sys
-import numpy as np
+
 import mujoco
+import numpy as np
+from view_model import FORWARD, WHEELS, demo
 
-ROOT = os.path.dirname(os.path.dirname(__file__))
-XML = os.path.join(ROOT, "vnr_wh1", "vnr_wh1.xml")
+ROOT = Path(__file__).resolve().parents[1] / "vnr_wh1"
+SIDES = (("l", "left"), ("r", "right"))
 
-def test_model_loads():
-    model = mujoco.MjModel.from_xml_path(XML)
+
+def advance(model, data, steps):
+    start = data.time
+    mujoco.mj_step(model, data, nstep=steps)
+    assert np.isclose(data.time, start + steps * model.opt.timestep), "Unexpected simulation reset"
+    assert not data.warning.number.any(), f"MuJoCo warnings: {data.warning.number}"
+    for state in (data.qpos, data.qvel, data.qacc):
+        assert np.isfinite(state).all(), "Non-finite simulation state"
+    assert data.joint("root").qpos[2] > 0.05, "Base fell through the floor"
+
+
+def check_arms(model, data):
+    mujoco.mj_resetData(model, data)
+    for short, side in SIDES:
+        for number in range(1, 8):
+            actuator = model.actuator(f"{short}_j{number}")
+            assert actuator.trnid[0] == model.joint(f"openarm_{side}_joint{number}").id
+        data.actuator(f"{short}_j4").ctrl[0] = 1.0
+    advance(model, data, 500)
+    angles = [data.joint(f"openarm_{side}_joint4").qpos[0] for _, side in SIDES]
+    np.testing.assert_allclose(angles, 1.0, atol=0.1)
+    print(f"[PASS] Elbows (rad): {np.round(angles, 3)}")
+
+
+def check_wheels(model, data):
+    # Project the desired direction onto each wheel's rolling direction.
+    # Equal positive speeds drive this model diagonally, not along +Y.
+    for sign in (1, -1):
+        mujoco.mj_resetData(model, data)
+        start = data.joint("root").qpos[:2].copy()
+        speeds = sign * np.array(FORWARD)
+        for name, speed in zip(WHEELS, speeds):
+            data.actuator(name).ctrl[0] = speed
+        advance(model, data, 1000)
+        dx, dy = data.joint("root").qpos[:2] - start
+        angles = np.array([data.joint(name).qpos[0] for name in WHEELS])
+        assert np.all(angles * np.sign(speeds) > 0.01), f"Wheel angles: {angles}"
+        assert sign * dy > 0.001 and abs(dx) < abs(dy), (dx, dy)
+        print(f"[PASS] Base displacement (mm): x={1000*dx:.2f}, y={1000*dy:.2f}")
+
+
+def check_grippers(model, data):
+    mujoco.mj_resetData(model, data)
+    for target in (0.04, 0.0):
+        for short, _ in SIDES:
+            data.actuator(f"{short}_grip").ctrl[0] = target
+        advance(model, data, 500)
+        for _, side in SIDES:
+            fingers = [data.joint(f"openarm_{side}_finger_joint{i}").qpos[0] for i in (1, 2)]
+            np.testing.assert_allclose(fingers, target, atol=0.001, err_msg=side)
+            print(f"[PASS] {side} fingers (mm): {np.round(np.array(fingers) * 1000, 2)}")
+
+
+def check_robot():
+    model = mujoco.MjModel.from_xml_path(str(ROOT / "vnr_wh1.xml"))
     data = mujoco.MjData(model)
-    mujoco.mj_resetData(model, data)
-    mujoco.mj_forward(model, data)
-    assert not np.any(np.isnan(data.qpos)), "NaN in qpos after reset"
-    print(f"[PASS] Model loads — nq={model.nq}, nv={model.nv}, nu={model.nu}")
-    return model, data
+    assert model.nu == 19
+    print(f"MuJoCo {mujoco.__version__}: {model.nu} actuators, {mujoco.mj_getTotalmass(model):.2f} kg")
+    check_arms(model, data)
+    check_wheels(model, data)
+    check_grippers(model, data)
 
-def test_actuators(model, data):
-    """Set each actuator to mid-range, step 100 times, check stability."""
-    mujoco.mj_resetData(model, data)
 
-    # OpenArm 7-DOF rest pose (elbows bent ~57°)
-    rest_targets = {
-        "l_j1": 0.0, "l_j2":  0.0, "l_j3": 0.0, "l_j4": 1.0,
-        "l_j5": 0.0, "l_j6":  0.0, "l_j7": 0.0,
-        "r_j1": 0.0, "r_j2":  0.0, "r_j3": 0.0, "r_j4": 1.0,
-        "r_j5": 0.0, "r_j6":  0.0, "r_j7": 0.0,
-    }
+def check_scene():
+    model = mujoco.MjModel.from_xml_path(str(ROOT / "scenes/default.xml"))
+    data = mujoco.MjData(model)
+    demo(model, data)
+    assert np.isclose(data.time, 6.0), "Demo ended early"
+    assert np.linalg.norm(data.joint("root").qpos[:2]) < 0.001, "Unexpected drift during demo"
+    height = data.body("target_box").xpos[2]
+    assert np.isclose(height, 0.04, atol=0.001), height
+    print(f"[PASS] Scene loaded, box settled at z={height:.4f} m")
 
-    for name, target in rest_targets.items():
-        act_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
-        if act_id >= 0:
-            data.ctrl[act_id] = target
-
-    for _ in range(500):
-        mujoco.mj_step(model, data)
-
-    assert not np.any(np.isnan(data.qpos)), "NaN in qpos after stepping"
-    base_z = data.qpos[2]
-    assert base_z > 0.05, f"Robot fell through floor: base_z={base_z:.3f}"
-    print(f"[PASS] 500 steps stable — base z={base_z:.3f} m")
-
-def test_wheel_drive(model, data):
-    """Spin wheels forward, verify robot moves in +y direction."""
-    mujoco.mj_resetData(model, data)
-    initial_y = data.qpos[1]
-
-    # All 3 wheels forward (positive velocity)
-    for wname in ["wheel_f", "wheel_bl", "wheel_br"]:
-        act_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, wname)
-        if act_id >= 0:
-            data.ctrl[act_id] = 5.0  # rad/s
-
-    for _ in range(1000):
-        mujoco.mj_step(model, data)
-
-    final_y = data.qpos[1]
-    displacement = final_y - initial_y
-    print(f"[INFO] Wheel drive test: displacement y = {displacement:.3f} m over 1000 steps")
-    # At least moved a tiny bit (friction, not zero)
-    print(f"[PASS] Wheel drive test complete")
-
-def test_gripper(model, data):
-    """Open and close both grippers."""
-    mujoco.mj_resetData(model, data)
-
-    # Open grippers
-    for gname in ["l_grip", "r_grip"]:
-        act_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, gname)
-        if act_id >= 0:
-            data.ctrl[act_id] = 0.04  # fully open
-
-    for _ in range(200):
-        mujoco.mj_step(model, data)
-
-    l_gl_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "l_gl")
-    l_gl_pos = data.qpos[model.jnt_qposadr[l_gl_id]]
-    print(f"[PASS] Gripper open test — l_gl pos = {l_gl_pos:.4f} m (target 0.04)")
-
-def print_joint_summary(model):
-    print("\n--- Joint summary ---")
-    for i in range(model.njnt):
-        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, i)
-        jtype = model.jnt_type[i]
-        type_str = {0: "free", 1: "ball", 2: "slide", 3: "hinge"}.get(jtype, "?")
-        print(f"  [{i:2d}] {name:<22} {type_str}")
-    print(f"Total controllable joints (actuators): {model.nu}")
 
 if __name__ == "__main__":
-    model, data = test_model_loads()
-    print_joint_summary(model)
-    print()
-    test_actuators(model, data)
-    test_wheel_drive(model, data)
-    test_gripper(model, data)
-    print("\nAll tests passed.")
+    # Release the first scene's mesh compiler memory before loading the other.
+    if sys.argv[1:] == ["--scene-only"]:
+        check_scene()
+    else:
+        subprocess.run([sys.executable, __file__, "--scene-only"], check=True)
+        check_robot()
