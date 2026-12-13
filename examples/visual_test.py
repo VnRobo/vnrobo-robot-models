@@ -141,25 +141,26 @@ ok(f"head_cam anchored to {VISIBLE_BRIDGE}: world_z={cam_world[2]:.3f} "
 def sample_corridor_hit(z):
     for gid in range(m.ngeom):
         if int(m.geom_group[gid]) == 4: continue
-        if m.geom_type[gid] not in (mujoco.mjtGeom.mjGEOM_BOX,
-                                    mujoco.mjtGeom.mjGEOM_CYLINDER): continue
+        kind = int(m.geom_type[gid])
+        if kind not in (int(mujoco.mjtGeom.mjGEOM_BOX),
+                        int(mujoco.mjtGeom.mjGEOM_CYLINDER)): continue
         px, py, pz = d.geom_xpos[gid]
         sx, sy, sz = m.geom_size[gid]
-        if m.geom_type[gid] == mujoco.mjtGeom.mjGEOM_CYLINDER:
-            if abs(pz - z) > sy: continue
+        if kind == int(mujoco.mjtGeom.mjGEOM_CYLINDER):
+            if abs(pz - z) > sy + 1e-9: continue
             if (px ** 2 + py ** 2) > sx ** 2: continue
             dx = max(0.0, abs(px) - 0.06)
             dy = max(0.0, abs(py) - 0.06)
             if dx * dx + dy * dy <= sx * sx:
                 return mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid)
         else:
-            if abs(pz - z) > sz: continue
+            if abs(pz - z) > sz + 1e-9: continue
             if abs(px) > sx + 0.06 or abs(py) > sy + 0.06: continue
             return mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid)
     return None
 
 missing_slices = []
-z_vals = [round(0.30 + 0.05 * i, 2) for i in range(int((1.20 - 0.30) / 0.05) + 1)]
+z_vals = [round(0.30 + 0.05 * i, 2) for i in range(round((1.20 - 0.30) / 0.05) + 1)]
 for z in z_vals:
     hit = sample_corridor_hit(z)
     if hit is None:
