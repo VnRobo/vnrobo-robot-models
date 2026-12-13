@@ -1,6 +1,7 @@
 """Explore VNR-WH1 interactively or replay the same short demo without a display."""
 import argparse
 from pathlib import Path
+import threading
 import time
 
 import mujoco
@@ -67,13 +68,19 @@ def main():
 
     from mujoco import viewer as mj_viewer
 
+    # launch_passive starts a daemon on Linux. close() only requests exit.
+    # Let its render loop destroy the GL context before Python shuts down.
+    existing = set(threading.enumerate())
     with mj_viewer.launch_passive(model, data) as viewer:
+        started = set(threading.enumerate()) - existing
         if args.demo:
             demo(model, data, viewer)
         else:
             while viewer.is_running():
                 mujoco.mj_step(model, data)
                 viewer.sync()
+    for thread in started:
+        thread.join(timeout=5)
 
 
 if __name__ == "__main__":
